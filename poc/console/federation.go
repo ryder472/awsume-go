@@ -16,11 +16,17 @@ import (
 
 const federation = "https://signin.aws.amazon.com/federation"
 
+func usable(c aws.Credentials) bool { return c.HasKeys() && c.SessionToken != "" && !c.Expired() }
+
 func loginURL(ctx context.Context, c aws.Credentials, tr http.RoundTripper) (string, error) {
-	if !c.HasKeys() || c.SessionToken == "" || c.Expired() {
+	if !usable(c) {
 		return "", errors.New("temporary credentials required")
 	}
-	session, _ := json.Marshal(map[string]string{"sessionId": c.AccessKeyID, "sessionKey": c.SecretAccessKey, "sessionToken": c.SessionToken})
+	session, _ := json.Marshal(map[string]string{
+		"sessionId":    c.AccessKeyID,
+		"sessionKey":   c.SecretAccessKey,
+		"sessionToken": c.SessionToken,
+	})
 	form := url.Values{"Action": {"getSigninToken"}, "Session": {string(session)}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, federation, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -42,10 +48,19 @@ func loginURL(ctx context.Context, c aws.Credentials, tr http.RoundTripper) (str
 	if err != nil || len(data) > limit || json.Unmarshal(data, &payload) != nil || strings.TrimSpace(payload.SigninToken) == "" {
 		return "", errors.New("invalid federation response")
 	}
-	query := url.Values{"Action": {"login"}, "Issuer": {""}, "Destination": {"https://console.aws.amazon.com/"}, "SigninToken": {payload.SigninToken}}
+	query := url.Values{
+		"Action":      {"login"},
+		"Issuer":      {""},
+		"Destination": {"https://console.aws.amazon.com/"},
+		"SigninToken": {payload.SigninToken},
+	}
 	return federation + "?" + query.Encode(), nil
 }
 
 func safeClient(tr http.RoundTripper) *http.Client {
-	return &http.Client{Transport: tr, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &http.Client{
+		Transport:     tr,
+		Timeout:       15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
